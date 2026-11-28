@@ -1,0 +1,56 @@
+name: Test, build, and deploy
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build
+        run: CGO_ENABLED=0 go build -o redditclone ./cmd/redditclone
+
+      - name: Deploy with SCP
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_PASSPHRASE: ${{ secrets.SSH_PASSPHRASE }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          umask 077
+          agent=$(ssh-agent -a "$RUNNER_TEMP/ssh-agent.sock" -s)
+          eval "$agent"
+          trap 'ssh-agent -k >/dev/null' EXIT
+
+          printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$SSH_PASSPHRASE"' > "$RUNNER_TEMP/askpass"
+          chmod 700 "$RUNNER_TEMP/askpass"
+          printf '%s\n' "$SSH_PRIVATE_KEY" |
+            SSH_ASKPASS="$RUNNER_TEMP/askpass" SSH_ASKPASS_REQUIRE=force ssh-add -
+          unset SSH_PRIVATE_KEY SSH_PASSPHRASE
+
+          scp -Br -o StrictHostKeyChecking=accept-new \
+            redditclone static "$SSH_USER@$SSH_HOST:${DEPLOY_PATH:?Set the DEPLOY_PATH secret}/"
+
+          {
+            printf 'cd -- %q\n' "$DEPLOY_PATH"
+            printf '%s\n' 'nohup ./redditclone >redditclone.log 2>&1 </dev/null &'
+          } | ssh -T -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$SSH_USER@$SSH_HOST" 'bash -se'
