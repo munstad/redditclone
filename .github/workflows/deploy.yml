@@ -61,7 +61,7 @@ jobs:
           # Исходники целиком: Dockerfile соберёт бинарник на сервере
           rsync -az --delete -e "ssh $SSH_OPTS" \
             --exclude '.git' --exclude '.github' --exclude '.env' \
-            --exclude 'redditclone' --exclude '*.log' \
+            --exclude '/redditclone' --exclude '*.log' \
             ./ "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/"
 
           {

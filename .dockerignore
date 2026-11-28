@@ -2,6 +2,6 @@
 .github
 grafana
 app-logs
-redditclone
+/redditclone
 .env
 *.md
